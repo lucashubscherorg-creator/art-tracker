@@ -80,10 +80,9 @@ body {
 /* SCREEN CARGAR */
 .upload-screen { padding:20px;gap:16px; }
 
-.upload-btn {
+.upload-label {
   background: var(--accent);
   color: #0d0f14;
-  border: none;
   border-radius: 14px;
   padding: 22px 20px;
   display: flex;
@@ -91,15 +90,13 @@ body {
   gap: 16px;
   cursor: pointer;
   width: 100%;
-  text-align: left;
-  font-family: 'IBM Plex Sans', sans-serif;
   transition: opacity 0.15s;
   flex-shrink: 0;
 }
-.upload-btn:active { opacity:0.85; }
-.upload-btn .ub-icon { font-size:36px;flex-shrink:0; }
-.upload-btn strong { display:block;font-size:17px;font-weight:700;margin-bottom:3px; }
-.upload-btn span { font-size:13px;opacity:0.7; }
+.upload-label:active { opacity:0.85; }
+.upload-label .ub-icon { font-size:36px;flex-shrink:0; }
+.upload-label strong { display:block;font-size:17px;font-weight:700;margin-bottom:3px; }
+.upload-label span { font-size:13px;opacity:0.7; }
 
 .slabel { font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--dim);padding:0 4px; }
 
@@ -209,7 +206,7 @@ body {
 <!-- CARGAR -->
 <div class="screen upload-screen active" id="screen-upload">
   <input type="file" accept=".pdf" id="pdfInput" multiple style="display:none">
-  <label for="pdfInput" class="upload-btn">
+  <label for="pdfInput" class="upload-label">
     <div class="ub-icon">📄</div>
     <div>
       <strong>Cargar Póliza PDF</strong>
@@ -276,7 +273,65 @@ body {
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
-let workers = JSON.parse(localStorage.getItem('art_workers') || '[]');
+// ── SUPABASE CONFIG ──────────────────────────────────────
+const SB_URL = 'https://cckrvqogqxnoemkdwouh.supabase.co';
+const SB_KEY = 'sb_publishable_liQW1injJNoFhE25fFd-aQ_6P_M3bwJ';
+
+async function sbFetch(path, opts = {}) {
+  const res = await fetch(SB_URL + '/rest/v1/' + path, {
+    ...opts,
+    headers: {
+      'apikey': SB_KEY,
+      'Authorization': 'Bearer ' + SB_KEY,
+      'Content-Type': 'application/json',
+      'Prefer': opts.prefer || '',
+      ...(opts.headers || {})
+    }
+  });
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(err);
+  }
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('json') ? res.json() : [];
+}
+
+async function getWorkers() {
+  return sbFetch('trabajadores?order=nombre');
+}
+
+async function insertWorkers(list) {
+  return sbFetch('trabajadores', {
+    method: 'POST',
+    prefer: 'resolution=merge-duplicates',
+    body: JSON.stringify(list)
+  });
+}
+
+async function deleteWorker(id) {
+  return sbFetch('trabajadores?id=eq.' + id, { method: 'DELETE' });
+}
+
+async function upsertWorker(w) {
+  // Upsert by DNI if exists, else insert
+  if (w.dni) {
+    const existing = await sbFetch('trabajadores?dni=eq.' + w.dni);
+    if (existing.length > 0) {
+      return sbFetch('trabajadores?id=eq.' + existing[0].id, {
+        method: 'PATCH',
+        body: JSON.stringify(w)
+      });
+    }
+  }
+  return sbFetch('trabajadores', {
+    method: 'POST',
+    prefer: 'return=minimal',
+    body: JSON.stringify(w)
+  });
+}
+// ─────────────────────────────────────────────────────────
+
+let workers = [];
 let filterMode = 'all';
 let actLog = JSON.parse(localStorage.getItem('art_log') || '[]');
 
@@ -285,9 +340,10 @@ function showScreen(name) {
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   document.getElementById('screen-' + name).classList.add('active');
   document.getElementById('nav-' + name).classList.add('active');
-  if (name === 'search') renderCards();
+  if (name === 'search') loadAndRender();
 }
 
+// ── PDF PROCESSING ───────────────────────────────────────
 document.getElementById('pdfInput').addEventListener('change', e => {
   [...e.target.files].forEach(processPDF);
   e.target.value = '';
@@ -298,23 +354,40 @@ async function processPDF(file) {
   try {
     const ab = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: ab }).promise;
-    let text = '';
+
+    // Extraer texto página por página conservando items con posición
+    let allItems = [];
+    let fullText = '';
     for (let i = 1; i <= pdf.numPages; i++) {
       const pg = await pdf.getPage(i);
       const ct = await pg.getTextContent();
-      text += ct.items.map(x => x.str).join(' ') + '\n';
+      allItems = allItems.concat(ct.items);
+      fullText += ct.items.map(x => x.str).join(' ') + '\n';
     }
-    showLoad('Analizando con IA...');
-    const extracted = await extractWithClaude(text, file.name);
+
+    showLoad('Analizando documento...');
+    const extracted = parseDocument(fullText, allItems);
+
+    if (extracted.length === 0) {
+      hideLoad();
+      addLog('⚠️', file.name, 'No se detectaron trabajadores. Agregálos manualmente.');
+      renderLog();
+      toast('⚠️ No se detectaron trabajadores', 'e');
+      return;
+    }
+
+    showLoad('Guardando en base de datos...');
     let added = 0, updated = 0;
-    extracted.forEach(w => {
-      const idx = workers.findIndex(x => norm(x.nombre) === norm(w.nombre) || (w.dni && x.dni === w.dni));
-      if (idx === -1) { workers.push(w); added++; } else { Object.assign(workers[idx], w); updated++; }
-    });
-    saveW();
-    addLog('✅', file.name, `${extracted.length} trabajadores (${added} nuevos, ${updated} actualizados)`);
-    renderAll();
+    for (const w of extracted) {
+      const existing = workers.find(x => norm(x.nombre) === norm(w.nombre) || (w.dni && x.dni === w.dni));
+      if (existing) { updated++; } else { added++; }
+      await upsertWorker(w);
+    }
+
+    await loadAndRender();
     hideLoad();
+    addLog('✅', file.name, `${extracted.length} trabajadores (${added} nuevos, ${updated} actualizados)`);
+    renderLog();
     toast(`✅ ${added} nuevos + ${updated} actualizados`, 's');
   } catch(e) {
     hideLoad();
@@ -325,23 +398,195 @@ async function processPDF(file) {
   }
 }
 
-async function extractWithClaude(text, filename) {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 1000,
-      system: `Sos un extractor de datos de certificados y polizas de seguro argentinas (ART, Accidentes Personales, etc.). Tu tarea es extraer TODOS los trabajadores/asegurados del documento. INSTRUCCIONES: 1) Busca secciones llamadas NOMINA ACTIVA, ALTA PERSONAL, o tablas con DNI y nombres. 2) La vigencia desde/hasta suele estar en el encabezado y aplica a TODOS los asegurados. 3) El nombre de la aseguradora puede ser FEDERACION PATRONAL, GALENO, MAPFRE, etc. 4) Si hay una tabla con columnas Cert/DNI/Apellido y Nombre, extrae CADA fila como un trabajador separado. 5) Para las fechas usa formato DD/MM/AAAA. Devuelve SOLO el array JSON sin markdown ni explicaciones. Formato exacto: [{"nombre":"APELLIDO NOMBRE","dni":"12345678","art":"Nombre Aseguradora","vigencia_desde":"DD/MM/AAAA","vigencia_hasta":"DD/MM/AAAA","poliza":"NUMERO"}]. Si no encontras un dato, pon null.`,
-      messages: [{ role: 'user', content: `Archivo: ${filename}\n\nTexto del documento:\n${text.substring(0, 12000)}` }]
-    })
-  });
-  const data = await res.json();
-  const raw = data.content[0].text.trim();
-  try { return JSON.parse(raw); }
-  catch { const m = raw.match(/\[[\s\S]*\]/); return m ? JSON.parse(m[0]) : []; }
+// ── PARSER INTELIGENTE ───────────────────────────────────
+function parseDocument(text, items) {
+  const results = [];
+
+  // 1. Detectar aseguradora
+  const art = detectART(text);
+
+  // 2. Detectar número de póliza
+  const poliza = detectPoliza(text);
+
+  // 3. Detectar vigencias globales del documento
+  const { desde, hasta } = detectVigencia(text);
+
+  // 4. Intentar extraer nómina de trabajadores
+  const trabajadores = extractNomina(text);
+
+  if (trabajadores.length > 0) {
+    trabajadores.forEach(t => {
+      results.push({
+        nombre: t.nombre,
+        dni: t.dni || null,
+        art: art,
+        poliza: poliza,
+        vigencia_desde: t.desde || desde,
+        vigencia_hasta: t.hasta || hasta
+      });
+    });
+  } else {
+    // Si no hay nómina, intentar extraer asegurado individual
+    const individual = extractIndividual(text);
+    if (individual) {
+      results.push({
+        nombre: individual.nombre,
+        dni: individual.dni || null,
+        art: art,
+        poliza: poliza,
+        vigencia_desde: individual.desde || desde,
+        vigencia_hasta: individual.hasta || hasta
+      });
+    }
+  }
+
+  return results;
 }
 
+function detectART(text) {
+  const aseguradoras = [
+    'FEDERACION PATRONAL', 'GALENO', 'MAPFRE', 'BERKLEY', 'PREVENCIÓN',
+    'PREVENCION', 'SMG', 'ZURICH', 'ALLIANZ', 'EXPERTA', 'PROVINCIA',
+    'NACION', 'SWISS MEDICAL', 'LIDERAR', 'SANCOR', 'INTEGRITY',
+    'QBE', 'MERIDIONAL', 'ASEGURADORA DE RIESGOS'
+  ];
+  const upper = text.toUpperCase();
+  for (const a of aseguradoras) {
+    if (upper.includes(a)) return a.charAt(0) + a.slice(1).toLowerCase();
+  }
+  // Buscar patrón "aseguradora X" o "seguro X"
+  const m = text.match(/(?:aseguradora|seguro[s]?)\s+([A-ZÁÉÍÓÚ][A-Za-záéíóú\s]+?)(?:\n|,|\.|S\.A)/i);
+  if (m) return m[1].trim();
+  return null;
+}
+
+function detectPoliza(text) {
+  // Patrones comunes: PÓLIZA 12-9937903, Póliza N° 123456, POL: 123456
+  const patterns = [
+    /p[oó]liza[:\s#°nNº]*[\s]*([\d\-]+)/i,
+    /n[°º]?\s*p[oó]liza[:\s]*([\d\-]+)/i,
+    /pol[:\s]*([\d\-]+)/i,
+  ];
+  for (const p of patterns) {
+    const m = text.match(p);
+    if (m) return m[1].trim();
+  }
+  return null;
+}
+
+function detectVigencia(text) {
+  // Buscar fechas en formato DD-MM-AAAA, DD/MM/AAAA
+  const datePattern = /(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/g;
+  const dates = [];
+  let m;
+  while ((m = datePattern.exec(text)) !== null) {
+    dates.push(normalizeDate(m[1]));
+  }
+
+  // Buscar "Vigencia Desde X Hasta Y"
+  const vigM = text.match(/vigencia\s+desde[:\s]+(\d{1,2}[-\/]\d{1,2}[-\/]\d{4}).*?hasta[:\s]+(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/is);
+  if (vigM) {
+    return { desde: normalizeDate(vigM[1]), hasta: normalizeDate(vigM[2]) };
+  }
+
+  // Buscar "Desde DD-MM-AAAA Hasta DD-MM-AAAA"
+  const desdeM = text.match(/desde[:\s]+(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/i);
+  const hastaM = text.match(/hasta[:\s]+(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/i);
+
+  return {
+    desde: desdeM ? normalizeDate(desdeM[1]) : (dates[0] || null),
+    hasta: hastaM ? normalizeDate(hastaM[1]) : (dates[1] || null)
+  };
+}
+
+function normalizeDate(str) {
+  if (!str) return null;
+  return str.replace(/-/g, '/');
+}
+
+function extractNomina(text) {
+  const results = [];
+
+  // Buscar sección NOMINA ACTIVA o similar
+  const sectionPatterns = [
+    /NOMINA ACTIVA([\s\S]*?)(?:CANTIDAD:|CLAUSULA|FIN DE|$)/i,
+    /ALTA PERSONAL([\s\S]*?)(?:NOMINA ACTIVA|CANTIDAD:|$)/i,
+    /NOMINA DE ASEGURADOS([\s\S]*?)(?:TOTAL:|$)/i,
+    /LISTADO DE ASEGURADOS([\s\S]*?)(?:TOTAL:|$)/i,
+  ];
+
+  let section = null;
+  for (const p of sectionPatterns) {
+    const m = text.match(p);
+    if (m) { section = m[1]; break; }
+  }
+
+  if (!section) {
+    // Intentar buscar DNI seguidos de nombres en todo el texto
+    section = text;
+  }
+
+  // Patrón: DNI XXXXXXXX APELLIDO NOMBRE (con o sin número de cert)
+  // Formato Federación Patronal: "DNI 35397817 ACOSTA DAMIAN EFREN"
+  const dniNamePattern = /DNI\s+(\d{7,8})\s+([A-ZÁÉÍÓÚ][A-ZÁÉÍÓÚ\s]+?)(?=\s+\d{1,2}[-\/]\d{1,2}[-\/]\d{4}|\s+DNI|\s+CONTRATANTE|\s+\d{1,3}\s+DNI|$)/gim;
+  let m;
+  while ((m = dniNamePattern.exec(section)) !== null) {
+    const nombre = cleanName(m[2]);
+    if (nombre && nombre.split(' ').length >= 2) {
+      results.push({ dni: m[1], nombre });
+    }
+  }
+
+  if (results.length > 0) return results;
+
+  // Patrón alternativo: número | DNI | número | nombre
+  const tablePattern = /\b(\d{1,3})\s+DNI\s+(\d{7,8})\s+([A-ZÁÉÍÓÚ][A-ZÁÉÍÓÚ\s,]+?)(?=\d{1,2}[-\/]\d{1,2}|\n|\r|$)/gim;
+  while ((m = tablePattern.exec(section)) !== null) {
+    const nombre = cleanName(m[3]);
+    if (nombre && nombre.split(' ').length >= 2) {
+      results.push({ dni: m[2], nombre });
+    }
+  }
+
+  return results;
+}
+
+function extractIndividual(text) {
+  // Buscar NOMBRE: XXX o similar
+  const patterns = [
+    /NOMBRE\s+([A-ZÁÉÍÓÚ][A-ZÁÉÍÓÚ\s]+?)(?=\n|DOMICILIO|DNI|CUIT)/i,
+    /ASEGURADO[:\s]+([A-ZÁÉÍÓÚ][A-ZÁÉÍÓÚ\s]+?)(?=\n|DNI|CUIT)/i,
+    /SR\.?\s+([A-ZÁÉÍÓÚ][A-ZÁÉÍÓÚ\s]+?)(?=\n|DNI)/i,
+  ];
+
+  let nombre = null;
+  for (const p of patterns) {
+    const m = text.match(p);
+    if (m) { nombre = cleanName(m[1]); break; }
+  }
+
+  if (!nombre) return null;
+
+  // Buscar DNI individual
+  const dniM = text.match(/(?:DNI|CUIT\/DNI)[:\s]+[\d]+\s*\/\s*(\d{7,8})|(?:DNI)[:\s]+(\d{7,8})/i);
+  const dni = dniM ? (dniM[1] || dniM[2]) : null;
+
+  const { desde, hasta } = detectVigencia(text);
+
+  return { nombre, dni, desde, hasta };
+}
+
+function cleanName(str) {
+  return (str || '')
+    .replace(/\s+/g, ' ')
+    .replace(/[^A-ZÁÉÍÓÚÜÑ\s]/gi, '')
+    .trim()
+    .substring(0, 60);
+}
+
+function norm(s) { return (s||'').toLowerCase().trim().replace(/\s+/g,' '); }
+
+// ── ESTADO Y RENDER ──────────────────────────────────────
 function getStatus(w) {
   if (!w.vigencia_hasta) return 'bad';
   const p = w.vigencia_hasta.split('/');
@@ -353,6 +598,7 @@ function getStatus(w) {
   if (diff <= 30) return 'warn';
   return 'ok';
 }
+
 function getDays(w) {
   if (!w.vigencia_hasta) return null;
   const p = w.vigencia_hasta.split('/');
@@ -361,6 +607,7 @@ function getDays(w) {
   const hoy = new Date(); hoy.setHours(0,0,0,0);
   return Math.round((d - hoy) / 86400000);
 }
+
 function sLabel(s) { return s==='ok'?'VIGENTE':s==='warn'?'POR VENCER':'VENCIDO'; }
 function sEmoji(s) { return s==='ok'?'✅':s==='warn'?'⚠️':'❌'; }
 function aBg(s) { return s==='ok'?'rgba(0,229,160,0.15)':s==='warn'?'rgba(255,204,0,0.15)':'rgba(255,61,90,0.15)'; }
@@ -368,9 +615,17 @@ function aColor(s) { return s==='ok'?'var(--green)':s==='warn'?'var(--yellow)':'
 function dColor(d) { return d===null?'var(--dim)':d<0?'var(--red)':d<=30?'var(--yellow)':'var(--green)'; }
 function dText(d) { if(d===null)return 'Sin datos'; if(d<0)return `Vencido (${Math.abs(d)}d)`; if(d===0)return 'Vence HOY'; return `${d} días`; }
 function inits(n) { const p=(n||'').split(' ').filter(Boolean); return p.length>=2?(p[0][0]+p[1][0]).toUpperCase():(n||'??').substring(0,2).toUpperCase(); }
-function norm(s) { return (s||'').toLowerCase().trim().replace(/\s+/g,' '); }
 
-function renderAll() { updateStats(); renderCards(); renderLog(); }
+async function loadAndRender() {
+  try {
+    workers = await getWorkers();
+    updateStats();
+    renderCards();
+  } catch(e) {
+    console.error('Error cargando datos:', e);
+    toast('❌ Error al conectar con la base de datos', 'e');
+  }
+}
 
 function updateStats() {
   const ok=workers.filter(w=>getStatus(w)==='ok').length;
@@ -399,8 +654,7 @@ function renderCards() {
   container.innerHTML = list.map(w => {
     const s = getStatus(w);
     const d = getDays(w);
-    const idx = workers.indexOf(w);
-    return `<div class="wcard" onclick="openDetail(${idx})">
+    return `<div class="wcard" onclick="openDetail('${w.id}')">
       <div class="wavatar" style="background:${aBg(s)};color:${aColor(s)}">${inits(w.nombre)}</div>
       <div class="winfo">
         <div class="wname">${w.nombre||'Sin nombre'}</div>
@@ -423,8 +677,9 @@ function renderLog() {
   ).join('');
 }
 
-function openDetail(idx) {
-  const w = workers[idx];
+function openDetail(id) {
+  const w = workers.find(x => x.id === id);
+  if (!w) return;
   const s = getStatus(w);
   const d = getDays(w);
   let dt = 'Sin datos de vigencia';
@@ -443,7 +698,7 @@ function openDetail(idx) {
       <div class="dcell"><div class="dl">Hasta</div><div class="dv" style="color:${s==='bad'?'var(--red)':s==='warn'?'var(--yellow)':'var(--text)'}">${w.vigencia_hasta||'—'}</div></div>
       <div class="dcell" style="grid-column:1/-1"><div class="dl">Estado</div><div class="dv" style="color:${dColor(d)}">${dt}</div></div>
     </div>
-    <button class="btn-del" onclick="deleteWorker(${idx})">🗑 Eliminar trabajador</button>
+    <button class="btn-del" onclick="confirmDelete('${w.id}','${w.nombre}')">🗑 Eliminar trabajador</button>
     <button class="btn-cls" onclick="closeModal()">Cerrar</button>
   `;
   document.getElementById('modalOverlay').classList.add('open');
@@ -454,32 +709,47 @@ function closeModal(e) {
     document.getElementById('modalOverlay').classList.remove('open');
 }
 
-function deleteWorker(idx) {
-  if (!confirm(`¿Eliminar a ${workers[idx].nombre}?`)) return;
-  workers.splice(idx,1);
-  saveW();
-  closeModal();
-  renderAll();
-  toast('🗑 Trabajador eliminado','s');
+async function confirmDelete(id, nombre) {
+  if (!confirm(`¿Eliminar a ${nombre}?`)) return;
+  showLoad('Eliminando...');
+  try {
+    await deleteWorker(id);
+    await loadAndRender();
+    hideLoad();
+    closeModal();
+    toast('🗑 Trabajador eliminado', 's');
+  } catch(e) {
+    hideLoad();
+    toast('❌ Error al eliminar', 'e');
+  }
 }
 
-function addManual() {
+async function addManual() {
   const nombre = document.getElementById('fn').value.trim();
-  if (!nombre) { toast('❌ El nombre es obligatorio','e'); return; }
-  workers.push({
+  if (!nombre) { toast('❌ El nombre es obligatorio', 'e'); return; }
+  const w = {
     nombre,
     dni: document.getElementById('fdni').value.trim()||null,
     art: document.getElementById('fart').value.trim()||null,
     poliza: document.getElementById('fpoliza').value.trim()||null,
     vigencia_desde: document.getElementById('fdesde').value.trim()||null,
     vigencia_hasta: document.getElementById('fhasta').value.trim()||null,
-  });
-  ['fn','fdni','fart','fpoliza','fdesde','fhasta'].forEach(id => document.getElementById(id).value='');
-  saveW();
-  addLog('➕', nombre, 'Agregado manualmente');
-  renderAll();
-  toast('✅ Trabajador agregado','s');
-  showScreen('search');
+  };
+  showLoad('Guardando...');
+  try {
+    await upsertWorker(w);
+    ['fn','fdni','fart','fpoliza','fdesde','fhasta'].forEach(id => document.getElementById(id).value='');
+    await loadAndRender();
+    hideLoad();
+    addLog('➕', nombre, 'Agregado manualmente');
+    renderLog();
+    toast('✅ Trabajador agregado', 's');
+    showScreen('search');
+  } catch(e) {
+    hideLoad();
+    toast('❌ Error al guardar', 'e');
+    console.error(e);
+  }
 }
 
 function setFilter(mode, btn) {
@@ -489,7 +759,6 @@ function setFilter(mode, btn) {
   renderCards();
 }
 
-function saveW() { localStorage.setItem('art_workers', JSON.stringify(workers)); }
 function addLog(icon,title,desc) {
   actLog.push({icon,title,desc});
   if(actLog.length>20) actLog.shift();
@@ -504,7 +773,9 @@ function toast(msg,type) {
 }
 
 document.getElementById('searchInput').addEventListener('input', renderCards);
-renderAll();
+
+// INIT — cargar datos de Supabase al abrir
+loadAndRender().then(() => renderLog());
 </script>
 </body>
 </html>
