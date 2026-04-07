@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ART Tracker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap');
+
+:root {
+  --bg: #0d0f14;
+  --surface: #151820;
+  --surface2: #1c2030;
+  --border: #2a2f3d;
+  --accent: #00e5a0;
+  --green: #00e5a0;
+  --red: #ff3d5a;
+  --yellow: #ffcc00;
+  --text: #e8eaf0;
+  --dim: #7a8099;
+}
+
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'IBM Plex Sans', sans-serif;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 14px 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.logo { width:32px;height:32px;background:var(--accent);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0; }
+.header h1 { font-family:'IBM Plex Mono',monospace;font-size:15px;font-weight:600;letter-spacing:2px;text-transform:uppercase; }
+.header-stats { margin-left:auto;display:flex;gap:10px; }
+.hstat { display:flex;align-items:center;gap:4px;font-family:'IBM Plex Mono',monospace;font-size:13px;font-weight:600; }
+.hdot { width:7px;height:7px;border-radius:50%; }
+
+.screen { display:none;flex:1;overflow-y:auto;flex-direction:column; }
+.screen.active { display:flex; }
+.screen::-webkit-scrollbar { display:none; }
+
+.bottom-nav {
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(3,1fr);
+  flex-shrink: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.nav-btn {
+  display:flex;flex-direction:column;align-items:center;gap:3px;
+  padding: 10px 6px;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--dim);
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  transition: color 0.15s;
+}
+.nav-btn .ni { font-size:20px;line-height:1; }
+.nav-btn.active { color: var(--accent); }
+
+/* SCREEN CARGAR */
+.upload-screen { padding:20px;gap:16px; }
+
+.upload-btn {
+  background: var(--accent);
+  color: #0d0f14;
+  border: none;
+  border-radius: 14px;
+  padding: 22px 20px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  font-family: 'IBM Plex Sans', sans-serif;
+  transition: opacity 0.15s;
+  flex-shrink: 0;
+}
+.upload-btn:active { opacity:0.85; }
+.upload-btn .ub-icon { font-size:36px;flex-shrink:0; }
+.upload-btn strong { display:block;font-size:17px;font-weight:700;margin-bottom:3px; }
+.upload-btn span { font-size:13px;opacity:0.7; }
+
+.slabel { font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--dim);padding:0 4px; }
+
+.stats-row { display:grid;grid-template-columns:repeat(3,1fr);gap:10px; }
+.sbox { background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 10px;text-align:center; }
+.sbox .snum { font-family:'IBM Plex Mono',monospace;font-size:28px;font-weight:600;line-height:1;margin-bottom:4px; }
+.sbox .slb { font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--dim); }
+.sbox.ok .snum { color:var(--green); }
+.sbox.warn .snum { color:var(--yellow); }
+.sbox.bad .snum { color:var(--red); }
+
+.log-list { display:flex;flex-direction:column;gap:8px; }
+.log-item { background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;align-items:flex-start;gap:10px;font-size:13px; }
+.li-icon { font-size:18px;flex-shrink:0;margin-top:1px; }
+.li-text { flex:1;color:var(--dim);line-height:1.4; }
+.li-text strong { color:var(--text);display:block;margin-bottom:2px; }
+
+/* SCREEN BUSCAR */
+.search-screen { padding:16px;gap:12px; }
+.swrap { position:relative; }
+.swrap .si { position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:18px;pointer-events:none; }
+.sbox-input {
+  background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:13px 16px 13px 44px;color:var(--text);
+  font-family:'IBM Plex Sans',sans-serif;font-size:16px;outline:none;width:100%;
+  transition:border-color 0.2s;
+}
+.sbox-input:focus { border-color:var(--accent); }
+.sbox-input::placeholder { color:var(--dim); }
+
+.frow { display:flex;gap:6px;overflow-x:auto;padding-bottom:2px; }
+.frow::-webkit-scrollbar { display:none; }
+.ftab { padding:7px 14px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--dim);white-space:nowrap;font-family:'IBM Plex Sans',sans-serif;transition:all 0.15s;flex-shrink:0; }
+.ftab.active { background:var(--accent);color:#0d0f14;border-color:var(--accent); }
+
+.wcards { display:flex;flex-direction:column;gap:8px; }
+.wcard { background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:14px;cursor:pointer;transition:border-color 0.15s; }
+.wcard:active { border-color:var(--accent); }
+.wavatar { width:46px;height:46px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-family:'IBM Plex Mono',monospace;font-size:15px;font-weight:700;flex-shrink:0; }
+.winfo { flex:1;min-width:0; }
+.wname { font-size:15px;font-weight:700;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+.wart { font-size:12px;color:var(--dim);margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+.wdays { font-size:12px;font-weight:600; }
+.wchevron { color:var(--dim);font-size:20px;flex-shrink:0; }
+.no-res { text-align:center;padding:48px 20px;color:var(--dim); }
+.no-res .nr-icon { font-size:48px;margin-bottom:12px;opacity:0.4; }
+.no-res p { font-size:14px;line-height:1.6; }
+
+/* SCREEN AGREGAR */
+.add-screen { padding:20px;gap:14px; }
+.ff { display:flex;flex-direction:column;gap:6px; }
+.ff label { font-size:11px;font-family:'IBM Plex Mono',monospace;letter-spacing:1.5px;text-transform:uppercase;color:var(--dim); }
+.ff input { background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px;color:var(--text);font-family:'IBM Plex Sans',sans-serif;font-size:16px;outline:none;width:100%;transition:border-color 0.2s; }
+.ff input:focus { border-color:var(--accent); }
+.ff input::placeholder { color:var(--dim); }
+.btn-add { background:var(--accent);color:#0d0f14;border:none;border-radius:12px;padding:16px;font-family:'IBM Plex Sans',sans-serif;font-size:16px;font-weight:700;cursor:pointer;width:100%;margin-top:6px;transition:opacity 0.15s; }
+.btn-add:active { opacity:0.85; }
+
+/* MODAL */
+.modal-overlay { position:fixed;inset:0;background:rgba(13,15,20,0.9);z-index:50;display:none;flex-direction:column;backdrop-filter:blur(6px); }
+.modal-overlay.open { display:flex; }
+.modal { background:var(--surface);border-top:1px solid var(--border);border-radius:20px 20px 0 0;margin-top:auto;max-height:88dvh;overflow-y:auto;padding:20px 20px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px; }
+.modal::-webkit-scrollbar { display:none; }
+.mhandle { width:40px;height:4px;background:var(--border);border-radius:2px;margin:0 auto 4px; }
+.mheader { display:flex;align-items:center;gap:14px; }
+.mavatar { width:56px;height:56px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-family:'IBM Plex Mono',monospace;font-size:18px;font-weight:700;flex-shrink:0; }
+.mtitle h2 { font-size:19px;font-weight:700;margin-bottom:3px; }
+.mtitle p { font-size:13px;color:var(--dim); }
+.spill { padding:11px 18px;border-radius:10px;font-family:'IBM Plex Mono',monospace;font-size:13px;font-weight:600;letter-spacing:1px;text-transform:uppercase;text-align:center;display:flex;align-items:center;justify-content:center;gap:8px; }
+.spill.ok { background:rgba(0,229,160,0.12);color:var(--green);border:1px solid rgba(0,229,160,0.3); }
+.spill.warn { background:rgba(255,204,0,0.12);color:var(--yellow);border:1px solid rgba(255,204,0,0.3); }
+.spill.bad { background:rgba(255,61,90,0.12);color:var(--red);border:1px solid rgba(255,61,90,0.3); }
+.dgrid { display:grid;grid-template-columns:1fr 1fr;gap:10px; }
+.dcell { background:var(--surface2);border-radius:10px;padding:12px 14px;border:1px solid var(--border); }
+.dcell .dl { font-size:10px;font-family:'IBM Plex Mono',monospace;letter-spacing:1px;text-transform:uppercase;color:var(--dim);margin-bottom:5px; }
+.dcell .dv { font-size:14px;font-weight:600; }
+.btn-del { background:rgba(255,61,90,0.1);color:var(--red);border:1px solid rgba(255,61,90,0.25);border-radius:10px;padding:13px;font-family:'IBM Plex Sans',sans-serif;font-size:14px;font-weight:600;cursor:pointer;width:100%;transition:background 0.15s; }
+.btn-del:active { background:rgba(255,61,90,0.2); }
+.btn-cls { background:var(--surface2);color:var(--dim);border:1px solid var(--border);border-radius:10px;padding:13px;font-family:'IBM Plex Sans',sans-serif;font-size:14px;font-weight:600;cursor:pointer;width:100%; }
+
+/* LOADING */
+.loading { position:fixed;inset:0;background:rgba(13,15,20,0.88);z-index:100;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;backdrop-filter:blur(4px); }
+.loading.show { display:flex; }
+.spinner { width:40px;height:40px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin 0.7s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.loading p { font-family:'IBM Plex Mono',monospace;font-size:13px;color:var(--dim); }
+
+/* TOAST */
+.toast { position:fixed;bottom:calc(70px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%) translateY(20px);background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:12px 20px;font-size:14px;white-space:nowrap;z-index:200;opacity:0;transition:all 0.25s;pointer-events:none; }
+.toast.show { opacity:1;transform:translateX(-50%) translateY(0); }
+.toast.s { border-color:rgba(0,229,160,0.4); }
+.toast.e { border-color:rgba(255,61,90,0.4); }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="logo">🛡️</div>
+  <h1>ART Tracker</h1>
+  <div class="header-stats">
+    <div class="hstat"><div class="hdot" style="background:var(--green)"></div><span id="hs-ok">0</span></div>
+    <div class="hstat"><div class="hdot" style="background:var(--yellow)"></div><span id="hs-warn">0</span></div>
+    <div class="hstat"><div class="hdot" style="background:var(--red)"></div><span id="hs-bad">0</span></div>
+  </div>
+</div>
+
+<!-- CARGAR -->
+<div class="screen upload-screen active" id="screen-upload">
+  <input type="file" accept=".pdf" id="pdfInput" multiple style="display:none">
+  <label for="pdfInput" class="upload-btn">
+    <div class="ub-icon">📄</div>
+    <div>
+      <strong>Cargar Póliza PDF</strong>
+      <span>Tocá para seleccionar el archivo</span>
+    </div>
+  </label>
+  <div class="slabel">Resumen</div>
+  <div class="stats-row">
+    <div class="sbox ok"><div class="snum" id="stat-ok">0</div><div class="slb">Vigentes</div></div>
+    <div class="sbox warn"><div class="snum" id="stat-warn">0</div><div class="slb">Por vencer</div></div>
+    <div class="sbox bad"><div class="snum" id="stat-bad">0</div><div class="slb">Vencidos</div></div>
+  </div>
+  <div class="slabel">Actividad</div>
+  <div class="log-list" id="logList">
+    <div class="log-item"><span class="li-icon">💡</span><div class="li-text">Cargá una póliza PDF para comenzar.</div></div>
+  </div>
+</div>
+
+<!-- BUSCAR -->
+<div class="screen search-screen" id="screen-search">
+  <div class="swrap">
+    <span class="si">🔍</span>
+    <input class="sbox-input" type="search" id="searchInput" placeholder="Nombre o DNI...">
+  </div>
+  <div class="frow">
+    <button class="ftab active" onclick="setFilter('all',this)">Todos</button>
+    <button class="ftab" onclick="setFilter('ok',this)">✅ Vigentes</button>
+    <button class="ftab" onclick="setFilter('warn',this)">⚠️ Por vencer</button>
+    <button class="ftab" onclick="setFilter('bad',this)">❌ Vencidos</button>
+  </div>
+  <div class="wcards" id="workerCards"></div>
+</div>
+
+<!-- AGREGAR -->
+<div class="screen add-screen" id="screen-add">
+  <div class="slabel">Agregar manualmente</div>
+  <div class="ff"><label>Nombre completo *</label><input type="text" id="fn" placeholder="Apellido Nombre" autocomplete="off"></div>
+  <div class="ff"><label>DNI</label><input type="text" id="fdni" placeholder="12345678" inputmode="numeric"></div>
+  <div class="ff"><label>ART</label><input type="text" id="fart" placeholder="Nombre de la aseguradora"></div>
+  <div class="ff"><label>N° de Póliza</label><input type="text" id="fpoliza" placeholder="Número de póliza"></div>
+  <div class="ff"><label>Vigencia desde</label><input type="text" id="fdesde" placeholder="DD/MM/AAAA" inputmode="numeric"></div>
+  <div class="ff"><label>Vigencia hasta</label><input type="text" id="fhasta" placeholder="DD/MM/AAAA" inputmode="numeric"></div>
+  <button class="btn-add" onclick="addManual()">+ Agregar trabajador</button>
+</div>
+
+<!-- NAV -->
+<nav class="bottom-nav">
+  <button class="nav-btn active" id="nav-upload" onclick="showScreen('upload')"><span class="ni">📤</span>Cargar</button>
+  <button class="nav-btn" id="nav-search" onclick="showScreen('search')"><span class="ni">🔍</span>Buscar</button>
+  <button class="nav-btn" id="nav-add" onclick="showScreen('add')"><span class="ni">➕</span>Agregar</button>
+</nav>
+
+<!-- MODAL -->
+<div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
+  <div class="modal" id="modalContent"></div>
+</div>
+
+<!-- LOADING -->
+<div class="loading" id="loading"><div class="spinner"></div><p id="loadingText">Procesando...</p></div>
+
+<!-- TOAST -->
+<div class="toast" id="toast"></div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let workers = JSON.parse(localStorage.getItem('art_workers') || '[]');
+let filterMode = 'all';
+let actLog = JSON.parse(localStorage.getItem('art_log') || '[]');
+
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('screen-' + name).classList.add('active');
+  document.getElementById('nav-' + name).classList.add('active');
+  if (name === 'search') renderCards();
+}
+
+document.getElementById('pdfInput').addEventListener('change', e => {
+  [...e.target.files].forEach(processPDF);
+  e.target.value = '';
+});
+
+async function processPDF(file) {
+  showLoad('Leyendo ' + file.name + '...');
+  try {
+    const ab = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: ab }).promise;
+    let text = '';
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const pg = await pdf.getPage(i);
+      const ct = await pg.getTextContent();
+      text += ct.items.map(x => x.str).join(' ') + '\n';
+    }
+    showLoad('Analizando con IA...');
+    const extracted = await extractWithClaude(text, file.name);
+    let added = 0, updated = 0;
+    extracted.forEach(w => {
+      const idx = workers.findIndex(x => norm(x.nombre) === norm(w.nombre) || (w.dni && x.dni === w.dni));
+      if (idx === -1) { workers.push(w); added++; } else { Object.assign(workers[idx], w); updated++; }
+    });
+    saveW();
+    addLog('✅', file.name, `${extracted.length} trabajadores (${added} nuevos, ${updated} actualizados)`);
+    renderAll();
+    hideLoad();
+    toast(`✅ ${added} nuevos + ${updated} actualizados`, 's');
+  } catch(e) {
+    hideLoad();
+    addLog('❌', 'Error al procesar', file.name);
+    renderLog();
+    toast('❌ Error al procesar el PDF', 'e');
+    console.error(e);
+  }
+}
+
+async function extractWithClaude(text, filename) {
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 1000,
+      system: `Sos un extractor de datos de certificados y polizas de seguro argentinas (ART, Accidentes Personales, etc.). Tu tarea es extraer TODOS los trabajadores/asegurados del documento. INSTRUCCIONES: 1) Busca secciones llamadas NOMINA ACTIVA, ALTA PERSONAL, o tablas con DNI y nombres. 2) La vigencia desde/hasta suele estar en el encabezado y aplica a TODOS los asegurados. 3) El nombre de la aseguradora puede ser FEDERACION PATRONAL, GALENO, MAPFRE, etc. 4) Si hay una tabla con columnas Cert/DNI/Apellido y Nombre, extrae CADA fila como un trabajador separado. 5) Para las fechas usa formato DD/MM/AAAA. Devuelve SOLO el array JSON sin markdown ni explicaciones. Formato exacto: [{"nombre":"APELLIDO NOMBRE","dni":"12345678","art":"Nombre Aseguradora","vigencia_desde":"DD/MM/AAAA","vigencia_hasta":"DD/MM/AAAA","poliza":"NUMERO"}]. Si no encontras un dato, pon null.`,
+      messages: [{ role: 'user', content: `Archivo: ${filename}\n\nTexto del documento:\n${text.substring(0, 12000)}` }]
+    })
+  });
+  const data = await res.json();
+  const raw = data.content[0].text.trim();
+  try { return JSON.parse(raw); }
+  catch { const m = raw.match(/\[[\s\S]*\]/); return m ? JSON.parse(m[0]) : []; }
+}
+
+function getStatus(w) {
+  if (!w.vigencia_hasta) return 'bad';
+  const p = w.vigencia_hasta.split('/');
+  if (p.length !== 3) return 'bad';
+  const d = new Date(p[2], p[1]-1, p[0]);
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+  const diff = (d - hoy) / 86400000;
+  if (diff < 0) return 'bad';
+  if (diff <= 30) return 'warn';
+  return 'ok';
+}
+function getDays(w) {
+  if (!w.vigencia_hasta) return null;
+  const p = w.vigencia_hasta.split('/');
+  if (p.length !== 3) return null;
+  const d = new Date(p[2], p[1]-1, p[0]);
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+  return Math.round((d - hoy) / 86400000);
+}
+function sLabel(s) { return s==='ok'?'VIGENTE':s==='warn'?'POR VENCER':'VENCIDO'; }
+function sEmoji(s) { return s==='ok'?'✅':s==='warn'?'⚠️':'❌'; }
+function aBg(s) { return s==='ok'?'rgba(0,229,160,0.15)':s==='warn'?'rgba(255,204,0,0.15)':'rgba(255,61,90,0.15)'; }
+function aColor(s) { return s==='ok'?'var(--green)':s==='warn'?'var(--yellow)':'var(--red)'; }
+function dColor(d) { return d===null?'var(--dim)':d<0?'var(--red)':d<=30?'var(--yellow)':'var(--green)'; }
+function dText(d) { if(d===null)return 'Sin datos'; if(d<0)return `Vencido (${Math.abs(d)}d)`; if(d===0)return 'Vence HOY'; return `${d} días`; }
+function inits(n) { const p=(n||'').split(' ').filter(Boolean); return p.length>=2?(p[0][0]+p[1][0]).toUpperCase():(n||'??').substring(0,2).toUpperCase(); }
+function norm(s) { return (s||'').toLowerCase().trim().replace(/\s+/g,' '); }
+
+function renderAll() { updateStats(); renderCards(); renderLog(); }
+
+function updateStats() {
+  const ok=workers.filter(w=>getStatus(w)==='ok').length;
+  const warn=workers.filter(w=>getStatus(w)==='warn').length;
+  const bad=workers.filter(w=>getStatus(w)==='bad').length;
+  document.getElementById('stat-ok').textContent=ok;
+  document.getElementById('stat-warn').textContent=warn;
+  document.getElementById('stat-bad').textContent=bad;
+  document.getElementById('hs-ok').textContent=ok;
+  document.getElementById('hs-warn').textContent=warn;
+  document.getElementById('hs-bad').textContent=bad;
+}
+
+function renderCards() {
+  const q = document.getElementById('searchInput').value.toLowerCase();
+  const container = document.getElementById('workerCards');
+  const list = workers.filter(w => {
+    const mq = !q || norm(w.nombre).includes(q) || (w.dni||'').includes(q) || norm(w.art||'').includes(q);
+    const mf = filterMode==='all' || getStatus(w)===filterMode;
+    return mq && mf;
+  });
+  if (!list.length) {
+    container.innerHTML = `<div class="no-res"><div class="nr-icon">${workers.length?'🔍':'📋'}</div><p>${workers.length?'Sin resultados':'Cargá una póliza o agregá trabajadores manualmente'}</p></div>`;
+    return;
+  }
+  container.innerHTML = list.map(w => {
+    const s = getStatus(w);
+    const d = getDays(w);
+    const idx = workers.indexOf(w);
+    return `<div class="wcard" onclick="openDetail(${idx})">
+      <div class="wavatar" style="background:${aBg(s)};color:${aColor(s)}">${inits(w.nombre)}</div>
+      <div class="winfo">
+        <div class="wname">${w.nombre||'Sin nombre'}</div>
+        <div class="wart">${w.art||'ART no registrada'}</div>
+        <div class="wdays" style="color:${dColor(d)}">${sEmoji(s)} ${dText(d)}</div>
+      </div>
+      <div class="wchevron">›</div>
+    </div>`;
+  }).join('');
+}
+
+function renderLog() {
+  const el = document.getElementById('logList');
+  if (!actLog.length) {
+    el.innerHTML = `<div class="log-item"><span class="li-icon">💡</span><div class="li-text">Cargá una póliza PDF para comenzar.</div></div>`;
+    return;
+  }
+  el.innerHTML = actLog.slice().reverse().slice(0,5).map(l =>
+    `<div class="log-item"><span class="li-icon">${l.icon}</span><div class="li-text"><strong>${l.title}</strong>${l.desc}</div></div>`
+  ).join('');
+}
+
+function openDetail(idx) {
+  const w = workers[idx];
+  const s = getStatus(w);
+  const d = getDays(w);
+  let dt = 'Sin datos de vigencia';
+  if (d!==null) { if(d<0)dt=`Vencido hace ${Math.abs(d)} días`; else if(d===0)dt='Vence HOY'; else dt=`${d} días restantes`; }
+  document.getElementById('modalContent').innerHTML = `
+    <div class="mhandle"></div>
+    <div class="mheader">
+      <div class="mavatar" style="background:${aBg(s)};color:${aColor(s)}">${inits(w.nombre)}</div>
+      <div class="mtitle"><h2>${w.nombre||'Sin nombre'}</h2><p>DNI: ${w.dni||'—'}</p></div>
+    </div>
+    <div class="spill ${s}">${sEmoji(s)} ${sLabel(s)}</div>
+    <div class="dgrid">
+      <div class="dcell"><div class="dl">ART</div><div class="dv" style="color:var(--accent)">${w.art||'—'}</div></div>
+      <div class="dcell"><div class="dl">Póliza</div><div class="dv">${w.poliza||'—'}</div></div>
+      <div class="dcell"><div class="dl">Desde</div><div class="dv">${w.vigencia_desde||'—'}</div></div>
+      <div class="dcell"><div class="dl">Hasta</div><div class="dv" style="color:${s==='bad'?'var(--red)':s==='warn'?'var(--yellow)':'var(--text)'}">${w.vigencia_hasta||'—'}</div></div>
+      <div class="dcell" style="grid-column:1/-1"><div class="dl">Estado</div><div class="dv" style="color:${dColor(d)}">${dt}</div></div>
+    </div>
+    <button class="btn-del" onclick="deleteWorker(${idx})">🗑 Eliminar trabajador</button>
+    <button class="btn-cls" onclick="closeModal()">Cerrar</button>
+  `;
+  document.getElementById('modalOverlay').classList.add('open');
+}
+
+function closeModal(e) {
+  if (!e || e.target===document.getElementById('modalOverlay'))
+    document.getElementById('modalOverlay').classList.remove('open');
+}
+
+function deleteWorker(idx) {
+  if (!confirm(`¿Eliminar a ${workers[idx].nombre}?`)) return;
+  workers.splice(idx,1);
+  saveW();
+  closeModal();
+  renderAll();
+  toast('🗑 Trabajador eliminado','s');
+}
+
+function addManual() {
+  const nombre = document.getElementById('fn').value.trim();
+  if (!nombre) { toast('❌ El nombre es obligatorio','e'); return; }
+  workers.push({
+    nombre,
+    dni: document.getElementById('fdni').value.trim()||null,
+    art: document.getElementById('fart').value.trim()||null,
+    poliza: document.getElementById('fpoliza').value.trim()||null,
+    vigencia_desde: document.getElementById('fdesde').value.trim()||null,
+    vigencia_hasta: document.getElementById('fhasta').value.trim()||null,
+  });
+  ['fn','fdni','fart','fpoliza','fdesde','fhasta'].forEach(id => document.getElementById(id).value='');
+  saveW();
+  addLog('➕', nombre, 'Agregado manualmente');
+  renderAll();
+  toast('✅ Trabajador agregado','s');
+  showScreen('search');
+}
+
+function setFilter(mode, btn) {
+  filterMode = mode;
+  document.querySelectorAll('.ftab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderCards();
+}
+
+function saveW() { localStorage.setItem('art_workers', JSON.stringify(workers)); }
+function addLog(icon,title,desc) {
+  actLog.push({icon,title,desc});
+  if(actLog.length>20) actLog.shift();
+  localStorage.setItem('art_log', JSON.stringify(actLog));
+}
+function showLoad(t) { document.getElementById('loadingText').textContent=t; document.getElementById('loading').classList.add('show'); }
+function hideLoad() { document.getElementById('loading').classList.remove('show'); }
+function toast(msg,type) {
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.className=`toast show ${type||''}`;
+  setTimeout(()=>t.classList.remove('show'),3000);
+}
+
+document.getElementById('searchInput').addEventListener('input', renderCards);
+renderAll();
+</script>
+</body>
+</html>
